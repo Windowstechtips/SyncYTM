@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
 import { useNavigate } from 'react-router-dom'
-import { Plus, Play, Lock, Music, Trash2, Edit2, Users } from 'lucide-react'
+import { Plus, Play, Lock, Music, Trash2, Edit2, Users, Download } from 'lucide-react'
 import { containsBadWords } from '../lib/badWords'
 import { useRoomCounts } from '../hooks/useGlobalPresence' // Import the hook
 import Footer from '../components/Footer'
@@ -163,10 +163,20 @@ export default function Home() {
                 boxSizing: 'border-box'
             }}>
                 <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2.5rem', flexWrap: 'wrap', gap: '1rem' }}>
-                    <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: 'clamp(1.5rem, 4vw, 2rem)' }}>
-                        <Music color="hsl(var(--primary))" /> SyncYTM
+                    <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
+                        <img src="/logo-dark.svg" alt="SyncYTM" style={{ height: '34px', width: 'auto' }} />
                     </h1>
                     <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                        <a
+                            href="https://github.com/Windowstechtips/SyncYTM-Rust"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-ghost"
+                            style={{ padding: '0.4rem 0.8rem', minHeight: '36px', fontSize: '0.85rem', border: '1px solid hsla(var(--border)/0.6)', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                            title="Download SyncYTM Desktop App (Rust)"
+                        >
+                            <Download size={14} /> <span>Desktop App</span>
+                        </a>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', maxWidth: '220px' }}>
                             {isGuest && (
                                 <span style={{ fontSize: '0.75rem', color: 'hsl(var(--primary))', background: 'hsl(var(--primary) / 0.1)', border: '1px solid hsl(var(--primary) / 0.3)', borderRadius: '999px', padding: '0.1rem 0.55rem', fontWeight: 600 }}>

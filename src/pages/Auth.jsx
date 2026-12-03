@@ -56,6 +56,9 @@ export default function Auth() {
             background: 'radial-gradient(circle at top right, hsl(var(--primary) / 0.2), transparent 40%)'
         }}>
             <div className="glass-card animate-fade-in" style={{ width: '100%', maxWidth: '400px' }}>
+                <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '1rem' }}>
+                    <img src="/logo-dark.svg" alt="SyncYTM" style={{ height: '36px', width: 'auto' }} />
+                </div>
                 <h2 style={{ marginBottom: '1.5rem', textAlign: 'center', fontSize: '2rem', fontWeight: '700' }}>
                     {isLogin ? 'Welcome Back' : 'Create Account'}
                 </h2>

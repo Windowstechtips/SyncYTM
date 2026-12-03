@@ -1,7 +1,7 @@
 
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Music, Zap, Users, Shield, Play } from 'lucide-react';
+import { Zap, Users, Shield, Play, Download } from 'lucide-react';
 
 import { useAuth } from '../context/AuthContext';
 
@@ -43,11 +43,20 @@ export default function Landing() {
 
             {/* Navbar */}
             <nav className="container" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '1.25rem 1rem' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1.4rem', fontWeight: 'bold' }}>
-                    <Music color="hsl(var(--primary))" size={26} />
-                    <span>SyncYTM</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <img src="/logo-dark.svg" alt="SyncYTM" style={{ height: '32px', width: 'auto' }} />
                 </div>
                 <div className="landing-nav-btns" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <a
+                        href="https://github.com/Windowstechtips/SyncYTM-Rust"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn btn-ghost"
+                        style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                        title="Download SyncYTM Desktop App (Rust)"
+                    >
+                        <Download size={16} /> <span>Download</span>
+                    </a>
                     <button className="btn btn-ghost" onClick={() => navigate('/auth')}>Log In</button>
                     <button className="btn btn-primary" onClick={() => navigate('/auth')}>Get Started</button>
                 </div>
@@ -67,6 +76,15 @@ export default function Landing() {
                         <button className="btn btn-primary" style={{ padding: '0.9rem 2rem', fontSize: '1.05rem' }} onClick={() => navigate('/auth')}>
                             Start Listening Now <Play size={20} fill="currentColor" />
                         </button>
+                        <a
+                            href="https://github.com/Windowstechtips/SyncYTM-Rust"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="btn btn-ghost"
+                            style={{ padding: '0.9rem 2rem', fontSize: '1.05rem', border: '1px solid hsl(var(--border))', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}
+                        >
+                            <Download size={18} /> Download Desktop App
+                        </a>
                         <button className="btn btn-ghost" style={{ padding: '0.9rem 2rem', fontSize: '1.05rem', border: '1px solid hsl(var(--border))' }} onClick={() => document.getElementById('features').scrollIntoView({ behavior: 'smooth' })}>
                             Learn More
                         </button>

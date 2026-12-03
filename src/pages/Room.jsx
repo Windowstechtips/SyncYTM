@@ -8,11 +8,11 @@ import MusicModeUI from '../components/MusicModeUI'
 import Footer from '../components/Footer'
 import DiscordRPCModal, { DiscordIcon } from '../components/DiscordRPCModal'
 import { discordRPC } from '../services/discordRPC'
-import { getPlaylistItems } from '../services/youtube'
+import { getPlaylistItems, getNextInfiniteQueueTrack } from '../services/youtube'
 
 import { useRealtimeSync } from '../hooks/useRealtimeSync'
 import { useTrackRoomPresence } from '../hooks/useGlobalPresence'
-import { MessageCircle, Users, Send, Search as SearchIcon, ListMusic, Music2, Wifi, WifiOff, Activity, Play, Plus, Check, X, Shield, ShieldAlert, Home, Music, RefreshCw, Trash2, CheckSquare } from 'lucide-react'
+import { MessageCircle, Users, Send, Search as SearchIcon, ListMusic, Music2, Wifi, WifiOff, Activity, Play, Plus, Check, X, Shield, ShieldAlert, Home, Music, RefreshCw, Trash2, CheckSquare, Infinity as InfinityIcon } from 'lucide-react'
 
 const ensureQueueItemId = (video) => {
     if (!video) return video
@@ -61,6 +61,13 @@ export default function Room() {
     const [selectedQueueItems, setSelectedQueueItems] = useState(new Set())
     const [isQueueSelectMode, setIsQueueSelectMode] = useState(false)
     const currentQueueIndexRef = useRef(-1)
+
+    // Infinite Queue state
+    const [infiniteQueue, setInfiniteQueue] = useState(false)
+    const [isFetchingInfinite, setIsFetchingInfinite] = useState(false)
+    const infiniteQueueRef = useRef(false)
+    const isFetchingInfiniteRef = useRef(false)
+    const infiniteExcludedIdsRef = useRef(new Set())
 
     const getCurrentQueueIndex = (targetQueue = queue, targetVideo = currentVideo) => {
         if (!targetVideo || !Array.isArray(targetQueue) || targetQueue.length === 0) return -1
@@ -212,7 +219,7 @@ export default function Room() {
 
         // --- Security / Authorization Gate ---
         // If I am the Host, I should only accept control commands from Authorized Remote Users (or the main host returning)
-        const controlTypes = ['play', 'pause', 'seek', 'play-video', 'queue-add', 'queue-add-batch', 'queue-remove', 'queue-remove-batch', 'queue-clear', 'sync-state']
+        const controlTypes = ['play', 'pause', 'seek', 'play-video', 'queue-add', 'queue-add-batch', 'queue-remove', 'queue-remove-batch', 'queue-clear', 'infinite-queue-toggle', 'sync-state']
         if (isHostRef.current && controlTypes.includes(data.type)) {
             const isAuthorizedSender = remoteUsersRef.current.has(senderEmail) || (senderName && remoteUsersRef.current.has(senderName)) || (senderId && senderId === room?.host_id)
             if (!isAuthorizedSender) {
@@ -232,9 +239,13 @@ export default function Room() {
             if (isHostRef.current) return
 
             console.log('HYDRATING STATE', data.state)
-            const { url: remoteUrl, isPlaying: remoteIsPlaying, queue: remoteQueue, currentVideo: remoteCurrentVideo, time } = data.state
+            const { url: remoteUrl, isPlaying: remoteIsPlaying, queue: remoteQueue, currentVideo: remoteCurrentVideo, infiniteQueue: remoteInfiniteQueue, time } = data.state
 
             isBlockingUpdates.current = true // START HYDRATION LOCK
+
+            if (typeof remoteInfiniteQueue === 'boolean') {
+                setInfiniteQueue(remoteInfiniteQueue)
+            }
 
             if (remoteQueue) {
                 const seenIds = new Set()
@@ -339,13 +350,14 @@ export default function Room() {
                 }, 1500)
             }
 
-            // Stop sync animation and show latency feedback
+            // Stop sync animation and show latency feedback (only toast for manual syncs)
+            const wasManualSync = isSyncingRef.current
             if (syncTimeoutRef.current) {
                 clearTimeout(syncTimeoutRef.current)
                 syncTimeoutRef.current = null
             }
             setIsSyncing(false)
-            if (rttMs !== null) {
+            if (wasManualSync && rttMs !== null) {
                 setSyncToast(`Synced with host (${rttMs}ms RTT)`)
                 setTimeout(() => setSyncToast(''), 2500)
             }
@@ -371,9 +383,13 @@ export default function Room() {
             if (!isRealHostRef.current) return
 
             console.log('HOST HANDOFF: Reclaiming master host controls with live state from acting host:', data.state)
-            const { url: remoteUrl, isPlaying: remoteIsPlaying, queue: remoteQueue, currentVideo: remoteCurrentVideo, time } = data.state
+            const { url: remoteUrl, isPlaying: remoteIsPlaying, queue: remoteQueue, currentVideo: remoteCurrentVideo, infiniteQueue: remoteInfiniteQueue, time } = data.state
 
             isBlockingUpdates.current = true
+
+            if (typeof remoteInfiniteQueue === 'boolean') {
+                setInfiniteQueue(remoteInfiniteQueue)
+            }
 
             if (remoteQueue) {
                 const seenIds = new Set()
@@ -686,6 +702,14 @@ export default function Room() {
             }
         }
 
+        if (data.type === 'infinite-queue-toggle') {
+            const enabled = Boolean(data.enabled)
+            setInfiniteQueue(enabled)
+            if (isHostRef.current) {
+                supabase.from('rooms').update({ infinite_queue: enabled }).eq('id', id).then().catch(() => {})
+            }
+        }
+
         if (data.type === 'request-sync') {
             console.log('RX: Request Sync from', senderEmail, 'clientSentAt:', data.clientSentAt)
             if (isHostRef.current) {
@@ -823,8 +847,9 @@ export default function Room() {
     const hasRemote = isHost || remoteUsers.has(user?.email)
 
     useEffect(() => {
-        stateRef.current = { url, isPlaying, queue, currentVideo }
+        stateRef.current = { url, isPlaying, queue, currentVideo, infiniteQueue }
         queueRef.current = queue
+        infiniteQueueRef.current = infiniteQueue
         remoteUsersRef.current = remoteUsers
         isRealHostRef.current = isRealHost
         isActingHostRef.current = isActingHost
@@ -836,7 +861,52 @@ export default function Room() {
         if (room?.host_id) {
             hostEmailRef.current = room.host_email || null
         }
-    }, [url, isPlaying, queue, currentVideo, remoteUsers, isRealHost, isActingHost, isHost, activeHostId, room])
+    }, [url, isPlaying, queue, currentVideo, infiniteQueue, remoteUsers, isRealHost, isActingHost, isHost, activeHostId, room])
+
+    // Automated post-track-change resyncs (5 resyncs spaced 5s apart for non-host listeners)
+    const autoResyncTimersRef = useRef([])
+    const lastAutoResyncTrackKeyRef = useRef(null)
+
+    useEffect(() => {
+        const clearAutoResyncs = () => {
+            autoResyncTimersRef.current.forEach(t => clearTimeout(t))
+            autoResyncTimersRef.current = []
+        }
+
+        const trackKey = currentVideo ? (currentVideo.queueItemId || currentVideo.id) : null
+        if (!trackKey || isHost || !isAuthorized) {
+            if (!trackKey || isHost) {
+                lastAutoResyncTrackKeyRef.current = trackKey
+            }
+            clearAutoResyncs()
+            return
+        }
+
+        if (lastAutoResyncTrackKeyRef.current === trackKey) {
+            return
+        }
+        lastAutoResyncTrackKeyRef.current = trackKey
+        clearAutoResyncs()
+
+        const expectedVideoId = currentVideo.id
+        for (let i = 1; i <= 5; i++) {
+            const timerId = setTimeout(() => {
+                if (isHostRef.current || !stateRef.current.isPlaying) return
+                if (stateRef.current.currentVideo?.id !== expectedVideoId) return
+                const sentAt = Date.now()
+                clientSentAtRef.current = sentAt
+                console.log(`[AutoResync ${i}/5] Requesting sync with host for ${expectedVideoId}`)
+                broadcastDataRef.current({
+                    type: 'request-sync',
+                    clientSentAt: sentAt,
+                    requesterId: user?.id
+                })
+            }, i * 5000)
+            autoResyncTimersRef.current.push(timerId)
+        }
+
+        return clearAutoResyncs
+    }, [currentVideo?.id, currentVideo?.queueItemId, isHost, isAuthorized, user?.id])
 
     // Toast notifications for Host Handoff transitions
     const prevHostConnectedRef = useRef(true)
@@ -932,9 +1002,12 @@ export default function Room() {
                 setQueue(hydratedQueue)
             }
 
-            // Hydrate persisted remote_users from DB
+            // Hydrate persisted remote_users & infinite_queue from DB
             if (Array.isArray(data.remote_users) && data.remote_users.length > 0) {
                 setRemoteUsers(new Set(data.remote_users))
+            }
+            if (typeof data.infinite_queue === 'boolean') {
+                setInfiniteQueue(data.infinite_queue)
             }
 
             // Hydrate Playback State
@@ -1268,7 +1341,78 @@ export default function Room() {
         }
     }
 
-    const handleNext = () => {
+    const enqueueInfiniteRecommendation = async (autoPlay = false) => {
+        if (isFetchingInfiniteRef.current) return null
+        const currentQueue = queueRef.current
+        const seedCurrent = stateRef.current.currentVideo
+        if (currentQueue.length === 0 && !seedCurrent) return null
+
+        isFetchingInfiniteRef.current = true
+        setIsFetchingInfinite(true)
+        try {
+            const recommendation = await getNextInfiniteQueueTrack({
+                queue: currentQueue,
+                currentVideo: seedCurrent,
+                excludedIds: Array.from(infiniteExcludedIdsRef.current)
+            })
+
+            if (!recommendation) return null
+
+            // Re-check if infiniteQueue was turned off while fetching
+            if (!infiniteQueueRef.current && !autoPlay) return null
+
+            infiniteExcludedIdsRef.current.add(recommendation.id)
+            const nextItem = ensureQueueItemId({ ...recommendation, addedByInfinite: true })
+            const updatedQueue = [...queueRef.current, nextItem]
+            handleQueueUpdate(updatedQueue)
+
+            if (autoPlay) {
+                playVideo(nextItem)
+            }
+            return nextItem
+        } catch (err) {
+            console.error('[InfiniteQueue] Failed to fetch recommendation:', err)
+            return null
+        } finally {
+            isFetchingInfiniteRef.current = false
+            setIsFetchingInfinite(false)
+        }
+    }
+
+    const toggleInfiniteQueue = () => {
+        if (!hasRemote) return
+        const nextEnabled = !infiniteQueue
+        setInfiniteQueue(nextEnabled)
+        infiniteQueueRef.current = nextEnabled
+
+        broadcastData({ type: 'infinite-queue-toggle', enabled: nextEnabled })
+
+        if (isHost) {
+            supabase.from('rooms').update({ infinite_queue: nextEnabled }).eq('id', id).then().catch(() => {})
+        }
+
+        setSyncToast(nextEnabled ? 'Infinite Queue enabled' : 'Infinite Queue disabled')
+        setTimeout(() => setSyncToast(''), 2000)
+    }
+
+    // Proactively keep at least 1 upcoming track queued when Infinite Queue is enabled (Host only)
+    useEffect(() => {
+        if (!isHost || !infiniteQueue) return
+        if (isFetchingInfiniteRef.current) return
+        if (queue.length === 0 && !currentVideo) return
+
+        const activeIdx = getCurrentQueueIndex(queue, currentVideo)
+        const needsNextTrack =
+            (queue.length === 0 && Boolean(currentVideo)) ||
+            (activeIdx !== -1 && activeIdx >= queue.length - 1) ||
+            (activeIdx === -1 && queue.length <= 1)
+
+        if (needsNextTrack) {
+            enqueueInfiniteRecommendation(false)
+        }
+    }, [infiniteQueue, queue, currentVideo, isHost])
+
+    const handleNext = async () => {
         if (!hasRemote) return
         if (!currentVideo || queue.length === 0) return
 
@@ -1276,6 +1420,8 @@ export default function Room() {
         if (currentIndex !== -1) {
             if (currentIndex < queue.length - 1) {
                 playVideo(queue[currentIndex + 1])
+            } else if (infiniteQueueRef.current) {
+                await enqueueInfiniteRecommendation(true)
             } else {
                 setIsPlaying(false)
             }
@@ -2186,7 +2332,7 @@ export default function Room() {
                             {queueTab === 'queue' && (
                                 <div style={{ flex: 1, overflowY: 'auto', padding: '1rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                                     {/* Queue Management Toolbar */}
-                                    {queue.length > 0 && (
+                                    {(queue.length > 0 || hasRemote || infiniteQueue) && (
                                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '0.75rem', borderBottom: '1px solid hsla(var(--border)/0.5)', gap: '0.5rem', flexWrap: 'wrap' }}>
                                             <div style={{ fontSize: '0.85rem', color: 'hsl(var(--text-muted))', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                                                 <span>{queue.length} {queue.length === 1 ? 'song' : 'songs'}</span>
@@ -2195,11 +2341,43 @@ export default function Room() {
                                                         • {selectedQueueItems.size} selected
                                                     </span>
                                                 )}
+                                                {!hasRemote && infiniteQueue && (
+                                                    <span style={{
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        gap: '0.25rem',
+                                                        fontSize: '0.75rem',
+                                                        padding: '0.15rem 0.5rem',
+                                                        borderRadius: '9999px',
+                                                        background: 'hsla(var(--secondary)/0.15)',
+                                                        color: 'hsl(var(--secondary))',
+                                                        border: '1px solid hsla(var(--secondary)/0.4)'
+                                                    }}>
+                                                        <InfinityIcon size={12} /> Infinite
+                                                    </span>
+                                                )}
                                             </div>
 
                                             {hasRemote && (
                                                 <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                                                    {isQueueSelectMode ? (
+                                                    {!isQueueSelectMode && (
+                                                        <button
+                                                            className="btn btn-ghost"
+                                                            style={{
+                                                                padding: '0.3rem 0.65rem',
+                                                                fontSize: '0.8rem',
+                                                                minHeight: '32px',
+                                                                border: infiniteQueue ? '1px solid hsl(var(--secondary))' : '1px solid hsla(var(--border)/0.5)',
+                                                                background: infiniteQueue ? 'hsla(var(--secondary)/0.15)' : 'transparent',
+                                                                color: infiniteQueue ? 'hsl(var(--secondary))' : 'inherit'
+                                                            }}
+                                                            onClick={toggleInfiniteQueue}
+                                                            title={infiniteQueue ? 'Disable Infinite Queue' : 'Enable Infinite Queue (auto-adds similar songs based on the whole queue)'}
+                                                        >
+                                                            <InfinityIcon size={14} /> {isFetchingInfinite ? 'Adding...' : 'Infinite'}
+                                                        </button>
+                                                    )}
+                                                    {queue.length > 0 && (isQueueSelectMode ? (
                                                         <>
                                                             <button
                                                                 className="btn btn-ghost"
@@ -2256,7 +2434,7 @@ export default function Room() {
                                                                 <Trash2 size={14} /> Clear
                                                             </button>
                                                         </>
-                                                    )}
+                                                    ))}
                                                 </div>
                                             )}
                                         </div>
@@ -2322,8 +2500,24 @@ export default function Room() {
                                                     <div title={video.title} style={{ fontWeight: '600', fontSize: '0.9rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: isCurrent ? 'hsl(var(--primary))' : 'inherit' }}>
                                                         {video.title}
                                                     </div>
-                                                    <div style={{ fontSize: '0.8rem', opacity: 0.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                                        {video.channel}
+                                                    <div style={{ fontSize: '0.8rem', opacity: 0.6, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                                                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{video.channel}</span>
+                                                        {video.addedByInfinite && (
+                                                            <span style={{
+                                                                flexShrink: 0,
+                                                                fontSize: '0.68rem',
+                                                                padding: '0.05rem 0.35rem',
+                                                                borderRadius: '9999px',
+                                                                background: 'hsla(var(--secondary)/0.18)',
+                                                                color: 'hsl(var(--secondary))',
+                                                                border: '1px solid hsla(var(--secondary)/0.35)',
+                                                                display: 'inline-flex',
+                                                                alignItems: 'center',
+                                                                gap: '0.2rem'
+                                                            }}>
+                                                                <InfinityIcon size={10} /> Auto
+                                                            </span>
+                                                        )}
                                                     </div>
                                                 </div>
 

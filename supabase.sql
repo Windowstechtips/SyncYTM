@@ -32,11 +32,13 @@ create table rooms (
   progress float default 0, -- Syncs the seek position (in seconds)
   active_listeners int default 0, -- Number of active listeners
   last_updated_at timestamptz default now(), -- Timestamp of the last state change
-  remote_users text[] default '{}'::text[] -- Persisted list of emails with remote-control access
+  remote_users text[] default '{}'::text[], -- Persisted list of emails with remote-control access
+  infinite_queue boolean default false -- Whether Infinite Queue auto-recommendations are enabled
 );
 
--- Migration: Add remote_users column if it doesn't exist yet (run this if table already exists)
+-- Migration: Add remote_users / infinite_queue columns if they don't exist yet (run this if table already exists)
 -- ALTER TABLE rooms ADD COLUMN IF NOT EXISTS remote_users text[] default '{}'::text[];
+-- ALTER TABLE rooms ADD COLUMN IF NOT EXISTS infinite_queue boolean default false;
 
 alter table rooms enable row level security;
 
