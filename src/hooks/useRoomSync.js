@@ -29,6 +29,7 @@ const HANDOFF_WINDOW_MS = 15000
 const PROVISIONAL_MS = 8000
 const PING_STALE_MS = 13000
 const SAVE_PROGRESS_MS = 20000
+const UNCONFIRMED_MS = 30000 // how long to remember songs the host has not shown it received
 const QUEUE_CHUNK = 250   // Realtime drops messages over 256 KB
 const MAX_PLAYBACK_ERRORS = 5
 
@@ -68,7 +69,7 @@ export const useRoomSync = ({ room, user, enabled, playerRef, notify, onChat, on
     const [epoch, setEpoch] = useState(0) // bumps whenever the room jumps to a new position
 
     const statusStore = useRef(null)
-    if (!statusStore.current) statusStore.current = createStore({ health: 'waiting', drift: null, rtt: null })
+    if (!statusStore.current) statusStore.current = createStore({ health: 'idle', drift: null, rtt: null })
 
     // ---- Engine internals ----
     const anchor = useRef({ pos: 0, at: Date.now(), provisional: false })
@@ -99,6 +100,7 @@ export const useRoomSync = ({ room, user, enabled, playerRef, notify, onChat, on
     const recommended = useRef(new Set())
     const initialised = useRef(false)
 
+    const unconfirmed = useRef(new Map()) // queueItemId -> { video, until }: added here, not yet seen at the host
     const role = useRef({ isAuthority: false, isOwner: false, authorityId: null, canControl: false })
     const notifyRef = useRef(notify); notifyRef.current = notify
     const onChatRef = useRef(onChat); onChatRef.current = onChat
@@ -335,6 +337,21 @@ export const useRoomSync = ({ room, user, enabled, playerRef, notify, onChat, on
         return sent
     }
 
+    /** A song added just as the connection dropped never reached the host. Send it again. */
+    const resendLostSongs = (hostQueue) => {
+        if (!Array.isArray(hostQueue) || hostQueue.length >= QUEUE_CHUNK) return // longer queues arrive in parts
+        const known = new Set(hostQueue.map(v => v?.queueItemId))
+        const now = Date.now()
+        const lost = []
+        for (const [id, { video, until }] of unconfirmed.current) {
+            if (known.has(id) || now > until || !role.current.canControl) unconfirmed.current.delete(id)
+            else lost.push(video)
+        }
+        if (!lost.length) return
+        commit({ queue: appendToQueue(S.current.queue, lost) })
+        chunk(lost, QUEUE_CHUNK).forEach(videos => command({ type: 'queue-add-batch', videos }))
+    }
+
     // ---- Receiving ----
     /** True if the host sent this before it could have heard about our latest command. */
     const predatesMyCommand = (hostSentAt) => {
@@ -396,12 +413,15 @@ export const useRoomSync = ({ room, user, enabled, playerRef, notify, onChat, on
             }
             case 'queue-remove':
             case 'queue-remove-batch': {
-                const queue = removeFromQueue(S.current.queue, data.itemIds || [data.itemId])
+                const ids = data.itemIds || [data.itemId]
+                ids.forEach(id => unconfirmed.current.delete(id))
+                const queue = removeFromQueue(S.current.queue, ids)
                 commit({ queue })
                 save({ queue })
                 break
             }
             case 'queue-clear':
+                unconfirmed.current.clear()
                 commit({ queue: [] })
                 save({ queue: [] })
                 break
@@ -436,6 +456,7 @@ export const useRoomSync = ({ room, user, enabled, playerRef, notify, onChat, on
                 if (predatesMyCommand(data.hostSentAt)) break
                 const fallback = mine ? now - Math.min(5000, now - data.clientSentAt) / 2 : now
                 applyFullState(data.state, anchorTime(clock.current.toLocal(data.hostSentAt) ?? fallback, now))
+                resendLostSongs(data.state.queue)
                 lastPingAt.current = now
                 if (manualTimer.current) {
                     clearTimeout(manualTimer.current)
@@ -454,6 +475,7 @@ export const useRoomSync = ({ room, user, enabled, playerRef, notify, onChat, on
                 // A queue message may simply still be on its way, so wait for a second mismatch.
                 const queueOff = Number.isFinite(data.queueLength) && data.queueLength !== S.current.queue.length
                 queueMismatch.current = queueOff ? queueMismatch.current + 1 : 0
+                if (data.queueLength === S.current.queue.length) unconfirmed.current.clear()
                 if (wrongTrack || wrongState || queueMismatch.current >= 2) {
                     requestSync()
                     if (wrongTrack || wrongState) break
@@ -616,7 +638,7 @@ export const useRoomSync = ({ room, user, enabled, playerRef, notify, onChat, on
             requestSync()
             lastPingAt.current = now - PING_STALE_MS / 2 // try again shortly
         }
-        if (!currentVideo) return status('waiting')
+        if (!currentVideo) return status('idle')
         if (anchor.current.provisional && now - anchor.current.at > PROVISIONAL_MS) anchor.current.provisional = false
 
         const state = p?.getPlayerState()
@@ -795,7 +817,8 @@ export const useRoomSync = ({ room, user, enabled, playerRef, notify, onChat, on
 
     // ---- Actions ----
     const play = () => {
-        if (!role.current.canControl || !S.current.currentVideo) return
+        if (!role.current.canControl) return
+        if (!S.current.currentVideo) return playVideo(S.current.queue[0])
         const pos = player()?.getCurrentTime() ?? anchor.current.pos
         setLocalPause(false)
         applyPlay(pos, Date.now())
@@ -907,6 +930,9 @@ export const useRoomSync = ({ room, user, enabled, playerRef, notify, onChat, on
         const items = videos.filter(v => v?.id).map(ensureQueueItemId)
         if (items.length === 0) return
         commit({ queue: appendToQueue(S.current.queue, items) })
+        if (!role.current.isAuthority) {
+            items.forEach(video => unconfirmed.current.set(video.queueItemId, { video, until: Date.now() + UNCONFIRMED_MS }))
+        }
         chunk(items, QUEUE_CHUNK).forEach(part => command(
             part.length === 1 ? { type: 'queue-add', video: part[0] } : { type: 'queue-add-batch', videos: part }
         ))
@@ -917,6 +943,7 @@ export const useRoomSync = ({ room, user, enabled, playerRef, notify, onChat, on
     const removeItems = (itemIds) => {
         if (!role.current.canControl) return
         const ids = [...itemIds]
+        ids.forEach(id => unconfirmed.current.delete(id))
         commit({ queue: removeFromQueue(S.current.queue, ids) })
         command({ type: 'queue-remove-batch', itemIds: ids })
         save({ queue: S.current.queue })
@@ -924,6 +951,7 @@ export const useRoomSync = ({ room, user, enabled, playerRef, notify, onChat, on
 
     const clearQueue = () => {
         if (!role.current.canControl) return
+        unconfirmed.current.clear()
         commit({ queue: [] })
         command({ type: 'queue-clear' })
         save({ queue: [] })

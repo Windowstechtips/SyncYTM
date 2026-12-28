@@ -26,7 +26,7 @@ export default function QueuePanel({ sync, onAdd }) {
 
     return (
         <>
-            <div className="panel-bar">
+            {(canControl || infiniteQueue) && <div className="panel-bar">
                 {selecting && canControl ? (
                     <>
                         <button className="btn btn-quiet btn-sm" onClick={() => setSelected(chosen.length === queue.length ? new Set() : new Set(queue.map(v => v.queueItemId)))}>
@@ -58,7 +58,7 @@ export default function QueuePanel({ sync, onAdd }) {
                         )}
                     </>
                 )}
-            </div>
+            </div>}
 
             {queue.length === 0 ? (
                 <div className="empty">

@@ -2,6 +2,7 @@ import React from 'react'
 import { useStore } from '../../sync/store'
 
 const LABELS = {
+    idle: 'Nothing playing',
     host: 'You set the time',
     synced: 'In sync',
     adjusting: 'Catching up',
@@ -19,13 +20,13 @@ const GOOD = new Set(['host', 'synced', 'paused'])
 export default function SyncBadge({ store, connection, isResyncing, onResync }) {
     const { health, drift, rtt } = useStore(store)
     const offline = connection !== 'live'
-    const good = !offline && GOOD.has(health)
+    const tone = offline ? 'is-off' : GOOD.has(health) ? 'is-good' : health === 'idle' ? 'is-idle' : 'is-off'
 
     const label = offline ? (connection === 'connecting' ? 'Connecting' : 'Reconnecting')
         : isResyncing ? 'Syncing' : LABELS[health]
 
     const gap = offline ? -7
-        : health === 'host' || health === 'paused' ? 0
+        : health === 'host' || health === 'paused' || health === 'idle' ? 0
             : drift === null ? -5
                 : Math.max(-7, Math.min(7, -drift * 6))
 
@@ -37,7 +38,7 @@ export default function SyncBadge({ store, connection, isResyncing, onResync }) 
     return (
         <button
             type="button"
-            className={`sync-badge ${good ? 'is-good' : 'is-off'}`}
+            className={`sync-badge ${tone}`}
             onClick={onResync}
             disabled={offline || isResyncing}
             title={`${details || label}. Click to sync now.`}

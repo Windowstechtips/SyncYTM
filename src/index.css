@@ -140,7 +140,7 @@ h1, h2, h3 { line-height: 1.2; font-weight: 600; text-wrap: balance; }
 @keyframes drop { from { opacity: 0; transform: translateY(-8px); } }
 
 /* ---------- Room ---------- */
-.room { position: relative; isolation: isolate; flex: 1; display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+.room { position: relative; isolation: isolate; flex: none; display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
 .room-glow { position: absolute; inset: -80px; z-index: -1; background-size: cover; background-position: center; filter: blur(70px) saturate(1.5) brightness(.34); transition: background-image .8s; }
 
 .room-head { display: flex; align-items: center; gap: .5rem; padding: .75rem 1.25rem; min-width: 0; }
@@ -150,6 +150,7 @@ h1, h2, h3 { line-height: 1.2; font-weight: 600; text-wrap: balance; }
 .sync-badge:hover:not(:disabled) { background: color-mix(in srgb, currentColor 22%, transparent); }
 .sync-badge.is-good { color: var(--green); }
 .sync-badge.is-off { color: var(--amber); }
+.sync-badge.is-idle { color: var(--soft); }
 .sync-you { transition: transform .4s cubic-bezier(.2, .8, .2, 1); }
 
 .avatar { display: inline-grid; place-items: center; width: 34px; height: 34px; flex-shrink: 0; border-radius: 50%; font-weight: 600; font-size: .95rem; background: hsl(var(--hue, 0) 45% 34%); color: #fff; }
@@ -158,18 +159,20 @@ h1, h2, h3 { line-height: 1.2; font-weight: 600; text-wrap: balance; }
 .avatars .avatar { box-shadow: 0 0 0 2px var(--ink); }
 .avatars .avatar + .avatar { margin-left: -9px; }
 
-.room-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 380px); gap: 1.25rem; padding: 0 1.25rem 1.25rem; }
+.room-main { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr) minmax(320px, 380px); gap: 1.25rem; padding: 0 1.25rem 1.25rem; }
 .stage-col { display: flex; flex-direction: column; gap: .75rem; min-height: 0; min-width: 0; }
 
 .stage { position: relative; flex: 1; min-height: 0; border-radius: var(--r-panel); overflow: hidden; background: rgb(0 0 0 / .55); display: grid; }
 .stage > * { grid-area: 1 / 1; min-width: 0; min-height: 0; }
-.stage-video { position: relative; }
-.stage-video .player { position: absolute; inset: 0; }
+/* Fit the video exactly, so the song's colour shows around it instead of black bars. */
+.stage.has-video { background: none; border-radius: 0; }
+.stage-video { container-type: size; display: grid; place-items: center; }
+.stage-video .player { width: min(100cqw, 177.78cqh) !important; height: min(100cqh, 56.25cqw) !important; border-radius: var(--r-panel); overflow: hidden; background: #000; }
 /* The player must keep its size while covered, or browsers may stop it. */
-.stage.is-art { background: none; }
 .stage.is-art .stage-video { opacity: 0; pointer-events: none; }
-.stage-art { place-self: center; width: min(100%, 56vh); aspect-ratio: 1; object-fit: cover; border-radius: 12px; box-shadow: 0 24px 70px rgb(0 0 0 / .5); max-height: 100%; }
-.stage-cover { z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .35rem; padding: 1rem; background: rgb(10 10 13 / .82); text-align: center; }
+.stage-art { place-self: center; width: min(100%, 56vh); aspect-ratio: 1; overflow: hidden; border-radius: 12px; box-shadow: 0 24px 70px rgb(0 0 0 / .5); max-height: 100%; }
+.stage-art img { width: 100%; height: 100%; object-fit: cover; transform: scale(1.35); } /* crops the black bars YouTube adds to this size */
+.stage-cover { z-index: 2; border-radius: var(--r-panel); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .35rem; padding: 1rem; background: rgb(10 10 13 / .82); text-align: center; }
 .stage-cover strong { font-size: 1.35rem; margin-top: .6rem; }
 .stage-cover > span:last-child { color: var(--soft); }
 
@@ -181,6 +184,7 @@ h1, h2, h3 { line-height: 1.2; font-weight: 600; text-wrap: balance; }
 .np-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: .9rem; }
 .np-art { width: 56px; height: 56px; border-radius: 8px; object-fit: cover; }
 .np-title { grid-column: 2; }
+.np-title:first-child { grid-column: 1 / 3; }
 .np-title h2 { font-size: 1.15rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .np-title p { color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .np-controls { grid-column: 3; display: flex; align-items: center; gap: .4rem; }
@@ -205,6 +209,7 @@ h1, h2, h3 { line-height: 1.2; font-weight: 600; text-wrap: balance; }
 .chip.is-on { color: var(--text); border-color: var(--red); background: color-mix(in srgb, var(--red) 16%, transparent); }
 
 .queue, .results { flex: 1; min-height: 0; overflow-y: auto; padding: 0 .5rem .5rem; }
+.queue:first-child { padding-top: .5rem; } /* guests have no toolbar above it */
 .track { display: flex; align-items: center; border-radius: var(--r-control); }
 .track:hover, .track:focus-within { background: color-mix(in srgb, var(--text) 6%, transparent); }
 .track.is-played { opacity: .55; }
@@ -260,6 +265,7 @@ h1, h2, h3 { line-height: 1.2; font-weight: 600; text-wrap: balance; }
   .room-head { padding: .5rem .75rem; flex-wrap: wrap; gap: .25rem; }
   .room-head h1 { flex: 1; font-size: 1.1rem; }
   .room-head > .spacer { display: none; }
+  .room-head::after { content: ''; order: 4; flex-basis: 100%; } /* status goes on its own row */
   .room-head .sync-badge { order: 5; margin-left: .3rem; }
   .room-head .avatars { order: 6; margin-left: auto; }
   .invite { min-height: 40px; padding: 0 .75rem; }
@@ -322,10 +328,16 @@ h1, h2, h3 { line-height: 1.2; font-weight: 600; text-wrap: balance; }
 .auth .or { display: flex; align-items: center; gap: .75rem; color: var(--soft); }
 .auth .or::before, .auth .or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 
+/* Discord status needs the desktop Discord app. */
+@media (max-width: 600px) { .room-head [aria-label="Discord status"] { display: none; } }
+
 @media (max-width: 760px) {
   .hero { grid-template-columns: 1fr; padding-top: 1.5rem; }
   .how { grid-template-columns: 1fr; gap: 1.5rem; }
-  .room-row { flex-wrap: wrap; }
+  .room-row { gap: 0; }
+  .room-row > a { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .1rem .8rem; padding-left: 0; }
+  .room-row .room-art { grid-row: 1 / 3; }
+  .listeners { grid-column: 2; font-size: .9rem; }
   .room-art { width: 72px; height: 42px; }
 }
 

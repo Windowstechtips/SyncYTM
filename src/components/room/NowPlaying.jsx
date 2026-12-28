@@ -66,7 +66,7 @@ export default function NowPlaying({ sync, volume, muted, onVolume, onToggleMute
                 {currentVideo && <img className="np-art" src={currentVideo.thumbnail} alt="" />}
                 <div className="np-title">
                     <h2 title={currentVideo?.title}>{currentVideo?.title || 'Nothing playing yet'}</h2>
-                    <p>{currentVideo?.channel || (canControl ? 'Add a song to get started' : 'Request a song to get started')}</p>
+                    <p>{currentVideo?.channel || (!canControl ? 'Request a song to get started' : sync.queue.length ? 'Press play to start the queue' : 'Add a song to get started')}</p>
                 </div>
                 <div className="np-controls">
                     {canControl && (
@@ -74,7 +74,7 @@ export default function NowPlaying({ sync, volume, muted, onVolume, onToggleMute
                     )}
                     <button
                         className="play-btn" onClick={sync.togglePlay}
-                        disabled={!currentVideo || (!canControl && !isPlaying)}
+                        disabled={canControl ? !currentVideo && sync.queue.length === 0 : !currentVideo || !isPlaying}
                         aria-label={playLabel} title={playLabel}
                     >
                         {playingHere ? <Pause size={24} fill="currentColor" /> : <Play size={24} fill="currentColor" style={{ marginLeft: 3 }} />}

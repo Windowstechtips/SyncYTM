@@ -109,6 +109,7 @@ Keep an anchor `{ pos, at }` in **your own** clock. The room is at `pos + (now -
 - **Seek cost:** measure the drift left after each seek and add it to the next seek's target.
 - **Back off:** from the third correction in 45 s, each one raises the 0.2 s limit by 1.6× (up to 1.5 s) and lengthens the wait.
 - **Mismatch:** if a ping's `playing` or `videoId` differs from yours, or `queueLength` differs twice running, send `request-sync`.
+- **Lost songs:** remember rows you added until a `sync-state` contains them (or a ping's `queueLength` matches yours). If a `sync-state` of under 250 rows lacks one, send it again with the same `queueItemId`.
 - **Silence:** no ping for 13 s, send `request-sync`.
 - **Your own commands win briefly:** ignore pings and states the host sent before it could have heard your last command.
 - **Track changes:** the host needs a moment to load a new track. Don't correct drift until its first ping, or for 8 s.

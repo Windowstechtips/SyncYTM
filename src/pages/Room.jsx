@@ -222,7 +222,7 @@ function LiveRoom({ room, user }) {
 
             <main className="room-main">
                 <div className="stage-col">
-                    <div className={`stage ${artMode && currentVideo ? 'is-art' : ''}`}>
+                    <div className={`stage ${url ? 'has-video' : ''} ${artMode && currentVideo ? 'is-art' : ''}`}>
                         {url ? (
                             <div className="stage-video">
                                 <Player url={url} playing={isPlaying && !sync.locallyPaused} volume={volume} muted={muted} playerRef={playerRef} events={sync.playerEvents} />
@@ -230,12 +230,15 @@ function LiveRoom({ room, user }) {
                         ) : (
                             <div className="empty">
                                 <h2>Nothing playing yet</h2>
-                                <p>{canControl ? 'Add the first song and it starts for everyone.' : 'Music starts here as soon as someone plays a song.'}</p>
-                                <button className="btn btn-primary" onClick={() => setAdding(true)}><Plus size={18} /> {canControl ? 'Add songs' : 'Request a song'}</button>
+                                <p>{!canControl ? 'Music starts here as soon as someone plays a song.'
+                                    : sync.queue.length ? 'Your queue is ready. It starts for everyone here.' : 'Add the first song and it starts for everyone.'}</p>
+                                {canControl && sync.queue.length > 0
+                                    ? <button className="btn btn-primary" onClick={sync.play}><Play size={18} fill="currentColor" /> Play the queue</button>
+                                    : <button className="btn btn-primary" onClick={() => setAdding(true)}><Plus size={18} /> {canControl ? 'Add songs' : 'Request a song'}</button>}
                             </div>
                         )}
                         {artMode && currentVideo && (
-                            <img className="stage-art" src={`https://i.ytimg.com/vi/${currentVideo.id}/hqdefault.jpg`} alt="" />
+                            <div className="stage-art"><img src={`https://i.ytimg.com/vi/${currentVideo.id}/hqdefault.jpg`} alt="" /></div>
                         )}
                         {sync.needsGesture && !sync.locallyPaused && (
                             <button className="stage-cover" onClick={sync.rejoin}>
