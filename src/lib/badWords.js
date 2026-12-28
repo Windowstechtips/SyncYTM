@@ -24,8 +24,7 @@ export const BadWords = [
     "bullshit"
 ]
 
-export const containsBadWords = (text) => {
-    if (!text) return false;
-    const lowerText = text.toLowerCase();
-    return BadWords.some(word => lowerText.includes(word));
-}
+// Whole words only (plus common endings), so "Bass", "Classical" and "Hello" are allowed.
+const pattern = new RegExp(`\\b(?:${BadWords.join('|')})(?:s|es|ed|er|ers|ing|y)?\\b`, 'i')
+
+export const containsBadWords = (text) => Boolean(text) && pattern.test(text)

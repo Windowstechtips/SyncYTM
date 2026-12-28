@@ -1,70 +1,57 @@
 import { useEffect, useState } from 'react'
-import { supabase } from '../lib/supabaseClient'
+import { openChannel, closeChannel } from '../lib/channels'
 
-/**
- * Hook for the Home page to get a map of active user counts per room.
- * Subscribes to 'public:rooms_global' channel.
- */
+const TOPIC = 'public:rooms_global'
+
+const useGlobalChannel = (enabled, setup, deps) => {
+    useEffect(() => {
+        if (!enabled) return
+        let disposed = false
+        let channel = null
+
+        openChannel(TOPIC).then(ch => {
+            if (disposed) return
+            channel = ch
+            setup(ch)
+        })
+
+        return () => {
+            disposed = true
+            if (channel) closeChannel(TOPIC, channel)
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [enabled, ...deps])
+}
+
+/** Live number of people per room, for the dashboard. */
 export const useRoomCounts = () => {
     const [counts, setCounts] = useState({})
 
-    useEffect(() => {
-        const channel = supabase.channel('public:rooms_global')
-
+    useGlobalChannel(true, (channel) => {
         channel
             .on('presence', { event: 'sync' }, () => {
-                const state = channel.presenceState()
-
-                // State structure: { [presenceId]: [{ room_id: '...', user_id: '...' }, ...] }
-                // We want to count how many presences have room_id = X
-
-                const newCounts = {}
-
-                Object.values(state).flat().forEach(presence => {
-                    const roomId = presence.room_id
-                    if (roomId) {
-                        newCounts[roomId] = (newCounts[roomId] || 0) + 1
-                    }
+                // Count people, not connections: one person may have several tabs open.
+                const people = {}
+                Object.values(channel.presenceState()).flat().forEach(({ room_id, user_id, presence_ref }) => {
+                    if (!room_id) return
+                    people[room_id] = people[room_id] || new Set()
+                    people[room_id].add(user_id || presence_ref)
                 })
-
-                setCounts(newCounts)
+                setCounts(Object.fromEntries(Object.entries(people).map(([id, set]) => [id, set.size])))
             })
             .subscribe()
-
-        return () => {
-            supabase.removeChannel(channel)
-        }
     }, [])
 
     return counts
 }
 
-/**
- * Hook for the Room page to announce presence.
- * Users join 'public:rooms_global' with their current room_id.
- */
+/** Announce that this person is in a room. Pass a null roomId to stay hidden. */
 export const useTrackRoomPresence = (roomId, userId) => {
-    useEffect(() => {
-        if (!roomId || !userId) return
-
-        const channel = supabase.channel('public:rooms_global')
-
-        channel
-            .subscribe(async (status) => {
-                if (status === 'SUBSCRIBED') {
-                    // Track presence: I am in this room
-                    await channel.track({
-                        room_id: roomId,
-                        user_id: userId,
-                        online_at: new Date().toISOString()
-                    })
-                }
-            })
-
-        return () => {
-            // Cleanup handled by removeChannel, but explicitly untracking is clean too.
-            // supabase.removeChannel handles unsubscribe.
-            supabase.removeChannel(channel)
-        }
+    useGlobalChannel(Boolean(roomId && userId), (channel) => {
+        channel.subscribe((status) => {
+            if (status === 'SUBSCRIBED') {
+                channel.track({ room_id: roomId, user_id: userId, online_at: new Date().toISOString() })
+            }
+        })
     }, [roomId, userId])
 }

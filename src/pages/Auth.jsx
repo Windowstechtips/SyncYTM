@@ -1,173 +1,92 @@
-import React, { useState } from 'react';
-import { useAuth } from '../context/AuthContext';
-import { useNavigate } from 'react-router-dom';
-import { UserRound } from 'lucide-react';
+import React, { useState } from 'react'
+import { Link, Navigate, useLocation } from 'react-router-dom'
+import { useAuth } from '../context/AuthContext'
 
 export default function Auth() {
-    const [isLogin, setIsLogin] = useState(true);
-    const [loading, setLoading] = useState(false);
-    const [email, setEmail] = useState('');
-    const [password, setPassword] = useState('');
-    const [username, setUsername] = useState('');
+    const { user, signIn, signUp, continueAsGuest } = useAuth()
+    const from = useLocation().state?.from
+    const invited = from?.startsWith('/room/')
 
-    // Guest mode state
-    const [showGuestInput, setShowGuestInput] = useState(false);
-    const [guestName, setGuestName] = useState('');
+    // People following an invite mostly just want in, so offer the quickest way first.
+    const [mode, setMode] = useState(invited ? 'guest' : 'signin') // 'signin' | 'signup' | 'guest' | 'confirm'
+    const [form, setForm] = useState({ email: '', password: '', username: '', guest: '' })
+    const [error, setError] = useState('')
+    const [busy, setBusy] = useState(false)
 
-    const { signIn, signUp, continueAsGuest } = useAuth();
-    const navigate = useNavigate();
+    if (user) return <Navigate to={from || '/dashboard'} replace />
 
-    const handleSubmit = async (e) => {
-        e.preventDefault();
-        setLoading(true);
-        let error = null;
+    const set = (key) => (e) => { setForm(f => ({ ...f, [key]: e.target.value })); setError('') }
+    const switchTo = (next) => { setMode(next); setError('') }
 
-        if (isLogin) {
-            const { error: signInError } = await signIn(email, password);
-            error = signInError;
-        } else {
-            const { error: signUpError } = await signUp(email, password, username);
-            error = signUpError;
+    const submit = async (e) => {
+        e.preventDefault()
+        if (mode === 'guest') return continueAsGuest(form.guest)
+        setBusy(true)
+        try {
+            const { data, error: failed } = mode === 'signin'
+                ? await signIn(form.email.trim(), form.password)
+                : await signUp(form.email.trim(), form.password, form.username.trim())
+            if (failed) setError(failed.message)
+            // No session after signing up means the email address must be confirmed first.
+            else if (mode === 'signup' && !data.session) setMode('confirm')
+        } catch {
+            setError('Couldn’t reach the server. Check your connection and try again.')
+        } finally {
+            setBusy(false)
         }
+    }
 
-        if (error) {
-            alert(error.message);
-        } else {
-            navigate('/dashboard');
-        }
-        setLoading(false);
-    };
-
-    const handleGuestSubmit = (e) => {
-        e.preventDefault();
-        if (!guestName.trim()) return;
-        continueAsGuest(guestName);
-        navigate('/dashboard');
-    };
-
-    return (
-        <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            minHeight: '100vh',
-            minHeight: '100dvh',
-            padding: '1rem',
-            background: 'radial-gradient(circle at top right, hsl(var(--primary) / 0.2), transparent 40%)'
-        }}>
-            <div className="glass-card animate-fade-in" style={{ width: '100%', maxWidth: '400px' }}>
-                <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '1rem' }}>
-                    <img src="/logo-dark.svg" alt="SyncYTM" style={{ height: '36px', width: 'auto' }} />
+    if (mode === 'confirm') {
+        return (
+            <main className="center-page">
+                <div className="auth">
+                    <h1>Check your email</h1>
+                    <p>We sent a link to {form.email}. Open it to finish creating your account, then sign in.</p>
+                    <button className="btn btn-primary" onClick={() => switchTo('signin')}>Back to sign in</button>
                 </div>
-                <h2 style={{ marginBottom: '1.5rem', textAlign: 'center', fontSize: '2rem', fontWeight: '700' }}>
-                    {isLogin ? 'Welcome Back' : 'Create Account'}
-                </h2>
+            </main>
+        )
+    }
 
-                {showGuestInput ? (
-                    /* ── Guest name form ── */
-                    <form onSubmit={handleGuestSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                        <p style={{ color: 'hsl(var(--text-muted))', fontSize: '0.9rem', marginBottom: '0.25rem' }}>
-                            Pick a display name. Guest accounts can join rooms but cannot create them.
-                        </p>
-                        <input
-                            className="input"
-                            type="text"
-                            placeholder="Display name"
-                            value={guestName}
-                            onChange={(e) => setGuestName(e.target.value)}
-                            autoFocus
-                            required
-                            maxLength={32}
-                        />
-                        <button type="submit" className="btn btn-primary" style={{ marginTop: '0.5rem' }}>
-                            Continue as Guest
-                        </button>
-                        <button
-                            type="button"
-                            className="btn btn-ghost"
-                            onClick={() => setShowGuestInput(false)}
-                            style={{ fontSize: '0.9rem' }}
-                        >
-                            ← Back to Sign In
-                        </button>
-                    </form>
-                ) : (
-                    /* ── Regular sign-in / sign-up form ── */
-                    <>
-                        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                            {!isLogin && (
-                                <input
-                                    className="input"
-                                    type="text"
-                                    placeholder="Username"
-                                    value={username}
-                                    onChange={(e) => setUsername(e.target.value)}
-                                    required
-                                />
+    const title = { signin: 'Sign in', signup: 'Create an account', guest: invited ? 'You’re invited to listen' : 'Join as a guest' }[mode]
+    return (
+        <main className="center-page">
+            <div className="auth">
+                <Link to="/"><img src="/logo-dark.svg" alt="SyncYTM home" /></Link>
+                <h1>{title}</h1>
+                <form onSubmit={submit}>
+                    {mode === 'guest' ? (
+                        <label className="field"><span>Your name</span>
+                            <input className="input" value={form.guest} onChange={set('guest')} required pattern=".*\S.*" maxLength={32} autoFocus autoComplete="nickname" />
+                        </label>
+                    ) : (
+                        <>
+                            {mode === 'signup' && (
+                                <label className="field"><span>Username</span>
+                                    <input className="input" value={form.username} onChange={set('username')} required minLength={3} maxLength={32} autoComplete="username" />
+                                </label>
                             )}
-                            <input
-                                className="input"
-                                type="email"
-                                placeholder="Email"
-                                value={email}
-                                onChange={(e) => setEmail(e.target.value)}
-                                required
-                            />
-                            <input
-                                className="input"
-                                type="password"
-                                placeholder="Password"
-                                value={password}
-                                onChange={(e) => setPassword(e.target.value)}
-                                required
-                            />
+                            <label className="field"><span>Email</span>
+                                <input className="input" type="email" value={form.email} onChange={set('email')} required autoComplete="email" />
+                            </label>
+                            <label className="field"><span>Password</span>
+                                <input className="input" type="password" value={form.password} onChange={set('password')} required minLength={mode === 'signup' ? 6 : undefined}
+                                    autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} />
+                            </label>
+                        </>
+                    )}
+                    {error && <p className="error-text" role="alert">{error}</p>}
+                    <button className="btn btn-primary" disabled={busy}>
+                        {busy ? 'One moment…' : mode === 'guest' ? (invited ? 'Join the room' : 'Join as a guest') : title}
+                    </button>
+                </form>
 
-                            <button
-                                type="submit"
-                                className="btn btn-primary"
-                                disabled={loading}
-                                style={{ marginTop: '1rem' }}
-                            >
-                                {loading ? 'Processing...' : (isLogin ? 'Sign In' : 'Sign Up')}
-                            </button>
-                        </form>
-
-                        <div style={{ marginTop: '1rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', alignItems: 'center' }}>
-                            <button
-                                className="btn btn-ghost"
-                                onClick={() => setIsLogin(!isLogin)}
-                                style={{ fontSize: '0.9rem' }}
-                            >
-                                {isLogin ? "Don't have an account? Sign Up" : "Already have an account? Sign In"}
-                            </button>
-
-                            {/* Divider */}
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', width: '100%', margin: '0.25rem 0' }}>
-                                <div style={{ flex: 1, height: '1px', background: 'hsl(var(--border))' }} />
-                                <span style={{ fontSize: '0.8rem', color: 'hsl(var(--text-muted))' }}>or</span>
-                                <div style={{ flex: 1, height: '1px', background: 'hsl(var(--border))' }} />
-                            </div>
-
-                            <button
-                                className="btn btn-ghost"
-                                onClick={() => setShowGuestInput(true)}
-                                style={{
-                                    fontSize: '0.9rem',
-                                    border: '1px solid hsl(var(--border))',
-                                    width: '100%',
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    gap: '0.5rem'
-                                }}
-                            >
-                                <UserRound size={16} />
-                                Continue as Guest
-                            </button>
-                        </div>
-                    </>
-                )}
+                <div className="or">or</div>
+                {mode !== 'guest' && <button className="btn btn-outline" onClick={() => switchTo('guest')}>Join as a guest</button>}
+                {mode !== 'signin' && <button className="btn btn-outline" onClick={() => switchTo('signin')}>Sign in</button>}
+                {mode !== 'signup' && <button className="btn btn-quiet" onClick={() => switchTo('signup')}>Create an account</button>}
+                {mode === 'guest' && <p className="hint">Guests can join any room. You need an account to make your own.</p>}
             </div>
-        </div>
-    );
+        </main>
+    )
 }

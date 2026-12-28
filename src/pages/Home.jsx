@@ -1,373 +1,258 @@
-
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { Lock, Music, Pencil, Plus, Trash2 } from 'lucide-react'
 import { supabase } from '../lib/supabaseClient'
 import { useAuth } from '../context/AuthContext'
-import { useNavigate } from 'react-router-dom'
-import { Plus, Play, Lock, Music, Trash2, Edit2, Users, Download } from 'lucide-react'
 import { containsBadWords } from '../lib/badWords'
-import { useRoomCounts } from '../hooks/useGlobalPresence' // Import the hook
+import { displayNameOf } from '../sync/host'
+import { useRoomCounts } from '../hooks/useGlobalPresence'
 import Footer from '../components/Footer'
+import Modal from '../components/Modal'
+import Toasts, { useToasts } from '../components/Toasts'
+
+// Leaves out queues (large) and passwords (nobody else's business).
+const COLUMNS = 'id, name, host_id, is_private, current_video, created_at'
+
+const pick = ({ id, name, host_id, is_private, current_video, created_at }) =>
+    ({ id, name, host_id, is_private, current_video, created_at })
 
 export default function Home() {
     const { user, signOut, isGuest } = useAuth()
     const navigate = useNavigate()
+    const counts = useRoomCounts()
+    const { toasts, notify } = useToasts()
 
-    const [activeRooms, setActiveRooms] = useState([])
-    const [myRooms, setMyRooms] = useState([])
-    const roomCounts = useRoomCounts() // Get realtime counts
+    const [rooms, setRooms] = useState(null)
+    const [failed, setFailed] = useState(false)
+    const [dialog, setDialog] = useState(null) // { type: 'create' | 'edit' | 'delete' | 'profile', room? }
 
-    const [showCreateModal, setShowCreateModal] = useState(false)
-    const [showEditModal, setShowEditModal] = useState(false)
-    const [editingRoom, setEditingRoom] = useState(null)
-
-    const [formName, setFormName] = useState('')
-    const [isPrivate, setIsPrivate] = useState(false)
-    const [password, setPassword] = useState('')
-
-    // Profile Edit State
-    const [showProfileModal, setShowProfileModal] = useState(false)
-    const [newUsername, setNewUsername] = useState('')
+    const load = useCallback(async () => {
+        const { data, error } = await supabase.from('rooms').select(COLUMNS).order('created_at', { ascending: false })
+        setFailed(Boolean(error))
+        if (data) setRooms(data)
+    }, [])
 
     useEffect(() => {
-        fetchRooms()
+        load()
+        // Active rooms save their position constantly, so apply each change here instead of reloading the list.
         const channel = supabase
-            .channel('public:rooms')
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms' }, fetchRooms)
+            .channel(`rooms-list-${crypto.randomUUID()}`)
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms' }, ({ eventType, new: row, old }) => {
+                setRooms(prev => {
+                    if (!prev) return prev
+                    if (eventType === 'DELETE') return prev.filter(r => r.id !== old.id)
+                    const next = pick(row)
+                    const index = prev.findIndex(r => r.id === next.id)
+                    if (index === -1) return [next, ...prev]
+                    const before = prev[index]
+                    // Very long queues can be cut from the change message, leaving fields undefined.
+                    Object.keys(next).forEach(k => { if (next[k] === undefined) next[k] = before[k] })
+                    if (before.name === next.name && before.is_private === next.is_private && before.current_video?.id === next.current_video?.id) return prev
+                    return prev.map(r => (r.id === next.id ? next : r))
+                })
+            })
             .subscribe()
+        return () => { supabase.removeChannel(channel) }
+    }, [load])
 
-        return () => {
-            supabase.removeChannel(channel)
-        }
-    }, [user.id])
+    const mine = isGuest ? [] : (rooms || []).filter(r => r.host_id === user.id)
+    const others = (rooms || [])
+        .filter(r => (isGuest || r.host_id !== user.id) && counts[r.id] > 0)
+        .sort((a, b) => counts[b.id] - counts[a.id])
+    const close = () => setDialog(null)
 
-    const fetchRooms = async () => {
-        const { data } = await supabase.from('rooms').select('*').order('created_at', { ascending: false })
-        if (data) {
-            const mine = isGuest ? [] : data.filter(r => r.host_id === user.id)
-            setActiveRooms(data)
-            setMyRooms(mine)
-        }
-    }
-
-    const resetForm = () => {
-        setFormName('')
-        setIsPrivate(false)
-        setPassword('')
-        setEditingRoom(null)
-        setShowCreateModal(false)
-        setShowEditModal(false)
-    }
-
-    const createRoom = async (e) => {
-        e.preventDefault()
-        if (!formName) return
-
-        if (containsBadWords(formName)) {
-            alert("Room name contains inappropriate language. Please choose another name.")
-            return
-        }
-
-        const { data, error } = await supabase.from('rooms').insert([{
-            name: formName,
-            is_private: isPrivate,
-            password_hash: isPrivate ? password : null,
-            host_id: user.id,
-            active_listeners: 0
-        }]).select()
-
-        if (error) {
-            alert(error.message)
-        } else {
-            resetForm()
-            navigate(`/room/${data[0].id}`)
-        }
-    }
-
-    const updateRoom = async (e) => {
-        e.preventDefault()
-        if (!formName || !editingRoom) return
-
-        if (containsBadWords(formName)) {
-            alert("Room name contains inappropriate language. Please choose another name.")
-            return
-        }
-
-        const updateData = {
-            name: formName,
-            is_private: isPrivate,
-            password_hash: isPrivate ? password : null // Note: Passing null removes password if switching to public
-        }
-
-        const { error } = await supabase.from('rooms').update(updateData).eq('id', editingRoom.id)
-
-        if (error) {
-            alert(error.message)
-        } else {
-            resetForm()
-            fetchRooms()
-        }
-    }
-
-    const confirmDelete = async (roomId) => {
-        if (window.confirm('Are you sure you want to delete this room?')) {
-            const { error } = await supabase.from('rooms').delete().eq('id', roomId)
-            if (error) {
-                alert('Could not delete room: ' + error.message)
-            } else {
-                setMyRooms(prev => prev.filter(r => r.id !== roomId))
-                setActiveRooms(prev => prev.filter(r => r.id !== roomId))
-                fetchRooms()
-            }
-        }
-    }
-
-    const updateProfile = async (e) => {
-        e.preventDefault()
-        if (!newUsername.trim()) return
-
-        const { error } = await supabase.auth.updateUser({
-            data: { username: newUsername }
-        })
-
-        if (error) {
-            alert(error.message)
-        } else {
-            setShowProfileModal(false)
-            // Force reload to see changes or rely on AuthContext subscription update?
-            // AuthContext listens to onAuthStateChange, providing the UI updates optimistically or via event.
-            // updateUser triggers USER_UPDATED event usually.
-        }
-    }
-
-    const openEditModal = (room) => {
-        setEditingRoom(room)
-        setFormName(room.name)
-        setIsPrivate(room.is_private)
-        setPassword(room.password_hash || '') // Pre-fill if exists (simplified)
-        setShowEditModal(true)
+    const renderRow = (room, own) => {
+        const people = counts[room.id] || 0
+        const song = room.current_video
+        return (
+            <li key={room.id} className="room-row">
+                <Link to={`/room/${room.id}`}>
+                    {song?.thumbnail ? <img className="room-art" src={song.thumbnail} alt="" loading="lazy" /> : <span className="room-art"><Music size={20} /></span>}
+                    <span className="track-text">
+                        <strong>{room.name}{room.is_private && <Lock size={15} aria-label="Private" />}</strong>
+                        <small>{song?.title || 'Nothing played yet'}</small>
+                    </span>
+                    <span className={`listeners ${people ? 'is-live' : ''}`}>{people ? `${people} listening` : 'Empty'}</span>
+                </Link>
+                {own && (
+                    <>
+                        <button className="icon-btn" onClick={() => setDialog({ type: 'edit', room })} aria-label={`Edit ${room.name}`}><Pencil size={18} /></button>
+                        <button className="icon-btn" onClick={() => setDialog({ type: 'delete', room })} aria-label={`Delete ${room.name}`}><Trash2 size={18} /></button>
+                    </>
+                )}
+            </li>
+        )
     }
 
     return (
-        <div style={{
-            minHeight: '100vh',
-            minHeight: '100dvh',
-            width: '100%',
-            background: 'radial-gradient(circle at top right, hsl(var(--primary) / 0.35), transparent 50%), radial-gradient(circle at bottom left, hsl(var(--secondary) / 0.1), transparent 50%)',
-            display: 'flex', flexDirection: 'column'
-        }}>
-            <div className="container" style={{
-                paddingTop: '1.5rem',
-                paddingBottom: '2rem',
-                flex: 1,
-                width: '100%',
-                boxSizing: 'border-box'
-            }}>
-                <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2.5rem', flexWrap: 'wrap', gap: '1rem' }}>
-                    <h1 style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', margin: 0 }}>
-                        <img src="/logo-dark.svg" alt="SyncYTM" style={{ height: '34px', width: 'auto' }} />
-                    </h1>
-                    <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                        <a
-                            href="https://github.com/Windowstechtips/SyncYTM-Rust"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="btn btn-ghost"
-                            style={{ padding: '0.4rem 0.8rem', minHeight: '36px', fontSize: '0.85rem', border: '1px solid hsla(var(--border)/0.6)', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
-                            title="Download SyncYTM Desktop App (Rust)"
-                        >
-                            <Download size={14} /> <span>Desktop App</span>
-                        </a>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', maxWidth: '220px' }}>
-                            {isGuest && (
-                                <span style={{ fontSize: '0.75rem', color: 'hsl(var(--primary))', background: 'hsl(var(--primary) / 0.1)', border: '1px solid hsl(var(--primary) / 0.3)', borderRadius: '999px', padding: '0.1rem 0.55rem', fontWeight: 600 }}>
-                                    Guest
-                                </span>
-                            )}
-                            <span style={{ color: 'hsl(var(--text-muted))', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: '0.9rem' }}>
-                                {user.user_metadata?.username || user.email}
-                            </span>
-                            {!isGuest && (
-                                <button className="btn btn-ghost" style={{ padding: '0.3rem', minHeight: '32px' }} onClick={() => { setNewUsername(user.user_metadata?.username || ''); setShowProfileModal(true) }} title="Edit username">
-                                    <Edit2 size={14} />
-                                </button>
-                            )}
-                        </div>
-                        {isGuest ? (
-                            <button className="btn btn-primary" style={{ padding: '0.4rem 0.8rem', minHeight: '36px', fontSize: '0.9rem' }} onClick={signOut}>
-                                Sign In
-                            </button>
-                        ) : (
-                            <button className="btn btn-ghost" style={{ padding: '0.4rem 0.8rem', minHeight: '36px', fontSize: '0.9rem' }} onClick={signOut}>Log Out</button>
-                        )}
-                    </div>
+        <>
+            <Toasts toasts={toasts} />
+            <div className="wrap">
+                <header className="site-head">
+                    <img src="/logo-dark.svg" alt="SyncYTM" />
+                    <span className="spacer" />
+                    {isGuest ? <span className="hint">{displayNameOf(user)} (guest)</span> : (
+                        <button className="btn btn-quiet" onClick={() => setDialog({ type: 'profile' })} title="Change your username">{displayNameOf(user)} <Pencil size={15} /></button>
+                    )}
+                    <button className={`btn ${isGuest ? 'btn-primary' : 'btn-quiet'}`} onClick={signOut}>{isGuest ? 'Sign in' : 'Sign out'}</button>
                 </header>
 
-                {/* My Rooms Section — hidden for guests */}
+                {failed && (
+                    <p className="notice row">Couldn’t load the rooms. <button className="btn btn-outline btn-sm" onClick={load}>Try again</button></p>
+                )}
+
                 {!isGuest && (
-                <div style={{ marginBottom: '3rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
-                        <h2 style={{ fontSize: 'clamp(1.25rem, 3vw, 1.5rem)' }}>My Rooms</h2>
-                        <button className="btn btn-primary" onClick={() => { resetForm(); setShowCreateModal(true) }}>
-                            <Plus size={18} /> Create Room
-                        </button>
-                    </div>
-
-                    {myRooms.length === 0 ? (
-                        <div style={{ textAlign: 'center', padding: '2rem', border: '1px dashed hsl(var(--border))', borderRadius: 'var(--radius-lg)', color: 'hsl(var(--text-muted))' }}>
-                            <p>You haven't created any rooms yet.</p>
+                    <section className="section">
+                        <div className="section-head">
+                            <h2>Your rooms</h2>
+                            <button className="btn btn-primary" onClick={() => setDialog({ type: 'create' })}><Plus size={18} /> Create room</button>
                         </div>
-                    ) : (
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: '1.25rem' }}>
-                            {myRooms.map(room => (
-                                <div key={room.id} className="glass-card" style={{ padding: '1.25rem', transition: 'all 0.2s', position: 'relative' }}>
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1rem', cursor: 'pointer' }} onClick={() => navigate(`/room/${room.id}`)}>
-                                        <h3 style={{ fontSize: '1.2rem', fontWeight: '600', wordBreak: 'break-word', paddingRight: '0.5rem' }}>{room.name}</h3>
-                                        {room.is_private && <Lock size={16} color="hsl(var(--text-muted))" style={{ flexShrink: 0 }} />}
-                                    </div>
-
-                                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
-                                        <div style={{ display: 'flex', gap: '0.5rem', fontSize: '0.85rem', color: 'hsl(var(--text-muted))', alignItems: 'center' }}>
-                                            <Users size={14} /> {roomCounts[room.id] || 0}
-                                        </div>
-                                        <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
-                                            <button className="btn btn-ghost" style={{ padding: '0.4rem', minHeight: '36px' }} onClick={(e) => { e.stopPropagation(); openEditModal(room) }} title="Edit">
-                                                <Edit2 size={16} />
-                                            </button>
-                                            <button className="btn btn-ghost" style={{ padding: '0.4rem', minHeight: '36px', color: 'hsl(var(--destructive))' }} onClick={(e) => { e.stopPropagation(); confirmDelete(room.id) }} title="Delete">
-                                                <Trash2 size={16} />
-                                            </button>
-                                            <button className="btn btn-ghost" style={{ padding: '0.4rem 0.8rem', minHeight: '36px', fontSize: '0.9rem' }} onClick={() => navigate(`/room/${room.id}`)}>
-                                                Enter <Play size={14} style={{ marginLeft: '4px' }} />
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                </div>
+                        <ul className="rooms">
+                            {mine.map(r => renderRow(r, true))}
+                            {rooms && mine.length === 0 && <li className="boxed-empty">Create a room, then send its link to your friends.</li>}
+                        </ul>
+                    </section>
                 )}
 
-                {/* Active Rooms Section */}
-                <div style={{ marginBottom: '2rem' }}>
-                    {isGuest && (
-                        <div style={{
-                            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                            flexWrap: 'wrap', gap: '0.75rem',
-                            padding: '0.85rem 1.1rem',
-                            marginBottom: '1.5rem',
-                            background: 'hsl(var(--primary) / 0.08)',
-                            border: '1px solid hsl(var(--primary) / 0.25)',
-                            borderRadius: 'var(--radius-lg)',
-                            fontSize: '0.9rem'
-                        }}>
-                            <span style={{ color: 'hsl(var(--text-muted))' }}>
-                                You're browsing as a guest. <strong style={{ color: 'hsl(var(--foreground))' }}>Sign in</strong> to create your own rooms.
-                            </span>
-                            <button className="btn btn-primary" style={{ padding: '0.35rem 0.9rem', minHeight: '32px', fontSize: '0.85rem' }} onClick={signOut}>
-                                Sign In / Sign Up
-                            </button>
-                        </div>
-                    )}
-                    <h2 style={{ fontSize: 'clamp(1.25rem, 3vw, 1.5rem)', marginBottom: '1.5rem' }}>Active Public Rooms</h2>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap: '1.25rem' }}>
-                        {activeRooms.filter(r => (isGuest || r.host_id !== user.id) && (roomCounts[r.id] > 0)).map(room => (
-                            <div key={room.id} className="glass-card" style={{ padding: '1.25rem', transition: 'all 0.2s', cursor: 'pointer' }} onClick={() => navigate(`/room/${room.id}`)}>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1rem' }}>
-                                    <h3 style={{ fontSize: '1.2rem', fontWeight: '600', wordBreak: 'break-word', paddingRight: '0.5rem' }}>{room.name}</h3>
-                                    {room.is_private && <Lock size={16} color="hsl(var(--text-muted))" style={{ flexShrink: 0 }} />}
-                                </div>
-                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
-                                    <div style={{ display: 'flex', gap: '0.5rem', fontSize: '0.85rem', color: 'hsl(var(--primary))', alignItems: 'center' }}>
-                                        <Users size={16} /> {roomCounts[room.id] || 0} Active
-                                    </div>
-                                    <button className="btn btn-ghost" style={{ padding: '0.4rem 0.8rem', minHeight: '36px', fontSize: '0.9rem' }}>
-                                        Join <Play size={14} style={{ marginLeft: '4px' }} />
-                                    </button>
-                                </div>
-                            </div>
-
-                        ))}
-                        {activeRooms.filter(r => (isGuest || r.host_id !== user.id) && (roomCounts[r.id] > 0)).length === 0 && (
-                            <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '3rem', color: 'hsl(var(--text-muted))' }}>
-                                <p>No other active rooms right now.</p>
-                            </div>
+                <section className="section">
+                    <div className="section-head"><h2>Rooms playing now</h2></div>
+                    <ul className="rooms">
+                        {others.map(r => renderRow(r, false))}
+                        {rooms && others.length === 0 && (
+                            <li className="boxed-empty">{isGuest ? 'No one is listening right now. Sign in to start a room of your own.' : 'No one else is listening right now. Start a room and invite someone.'}</li>
                         )}
-                    </div>
-                </div>
-
-                {/* Create/Edit Modal */}
-                {
-                    (showCreateModal || showEditModal) && (
-                        <div style={{
-                            position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)',
-                            display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100,
-                            padding: '1rem', boxSizing: 'border-box'
-                        }}>
-                            <div className="glass-card animate-fade-in" style={{ width: '100%', maxWidth: '420px', background: 'hsl(var(--surface))' }}>
-                                <h2 style={{ marginBottom: '1.5rem', fontSize: '1.35rem' }}>{showEditModal ? 'Edit Room' : 'Create a Room'}</h2>
-                                <form onSubmit={showEditModal ? updateRoom : createRoom}>
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                                        <div>
-                                            <label style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.9rem' }}>Room Name</label>
-                                            <input className="input" autoFocus value={formName} onChange={e => setFormName(e.target.value)} required />
-                                        </div>
-
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                                            <input
-                                                type="checkbox"
-                                                id="isPrivate"
-                                                checked={isPrivate}
-                                                onChange={e => setIsPrivate(e.target.checked)}
-                                                style={{ width: '18px', height: '18px', cursor: 'pointer' }}
-                                            />
-                                            <label htmlFor="isPrivate" style={{ cursor: 'pointer', fontSize: '0.95rem' }}>Private Room (Password protected)</label>
-                                        </div>
-
-                                        {isPrivate && (
-                                            <div>
-                                                <label style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.9rem' }}>Password</label>
-                                                <input className="input" type="text" value={password} onChange={e => setPassword(e.target.value)} required placeholder={showEditModal ? "Enter new password" : ""} />
-                                            </div>
-                                        )}
-
-                                        <div style={{ display: 'flex', gap: '1rem', marginTop: '1rem' }}>
-                                            <button type="button" className="btn btn-ghost" onClick={resetForm} style={{ flex: 1 }}>Cancel</button>
-                                            <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>{showEditModal ? 'Save Changes' : 'Create'}</button>
-                                        </div>
-                                    </div>
-                                </form>
-                            </div>
-                        </div>
-                    )
-                }
-
-                {/* Profile Edit Modal */}
-                {showProfileModal && (
-                    <div style={{
-                        position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.8)',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100,
-                        padding: '1rem', boxSizing: 'border-box'
-                    }}>
-                        <div className="glass-card animate-fade-in" style={{ width: '100%', maxWidth: '420px', background: 'hsl(var(--surface))' }}>
-                            <h2 style={{ marginBottom: '1.5rem', fontSize: '1.35rem' }}>Update Profile</h2>
-                            <form onSubmit={updateProfile}>
-                                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-                                    <div>
-                                        <label style={{ display: 'block', marginBottom: '0.5rem', fontSize: '0.9rem' }}>Username</label>
-                                        <input className="input" autoFocus value={newUsername} onChange={e => setNewUsername(e.target.value)} required />
-                                    </div>
-                                    <div style={{ display: 'flex', gap: '1rem', marginTop: '1rem' }}>
-                                        <button type="button" className="btn btn-ghost" onClick={() => setShowProfileModal(false)} style={{ flex: 1 }}>Cancel</button>
-                                        <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>Save</button>
-                                    </div>
-                                </div>
-                            </form>
-                        </div>
-                    </div>
-                )}
-            </div >
+                    </ul>
+                </section>
+            </div>
             <Footer />
-        </div >
+
+            {(dialog?.type === 'create' || dialog?.type === 'edit') && (
+                <RoomDialog
+                    room={dialog.room} userId={user.id} onClose={close}
+                    onSaved={(room, created) => {
+                        close()
+                        if (created) navigate(`/room/${room.id}`)
+                        else { load(); notify('Room saved', 'success') }
+                    }}
+                />
+            )}
+            {dialog?.type === 'delete' && (
+                <DeleteDialog room={dialog.room} onClose={close} onDeleted={() => {
+                    setRooms(prev => prev.filter(r => r.id !== dialog.room.id))
+                    close()
+                    notify('Room deleted')
+                }} />
+            )}
+            {dialog?.type === 'profile' && <ProfileDialog user={user} onClose={close} onSaved={() => { close(); notify('Username saved', 'success') }} />}
+        </>
+    )
+}
+
+/** Runs a save, tracking progress and showing any problem in the form. */
+const useSave = () => {
+    const [busy, setBusy] = useState(false)
+    const [error, setError] = useState('')
+    const run = async (action) => {
+        setBusy(true)
+        setError('')
+        try {
+            const { data, error: failed } = await action()
+            if (failed) throw failed
+            return { ok: true, data }
+        } catch (err) {
+            setError(err.message || 'That didn’t save. Try again.')
+            return { ok: false }
+        } finally {
+            setBusy(false)
+        }
+    }
+    return { busy, error, setError, run }
+}
+
+function RoomDialog({ room, userId, onClose, onSaved }) {
+    const [name, setName] = useState(room?.name || '')
+    const [isPrivate, setIsPrivate] = useState(room?.is_private || false)
+    const [password, setPassword] = useState('')
+    const { busy, error, setError, run } = useSave()
+    const keepsPassword = Boolean(room?.is_private)
+
+    const submit = async (e) => {
+        e.preventDefault()
+        const trimmed = name.trim()
+        if (!trimmed) return setError('Give the room a name.')
+        if (containsBadWords(trimmed)) return setError('That name isn’t allowed. Choose another one.')
+
+        const values = { name: trimmed, is_private: isPrivate }
+        if (!isPrivate) values.password_hash = null
+        else if (password) values.password_hash = password
+
+        const { ok, data } = await run(() => (room
+            ? supabase.from('rooms').update(values).eq('id', room.id).select(COLUMNS).single()
+            : supabase.from('rooms').insert([{ ...values, host_id: userId }]).select(COLUMNS).single()))
+        if (ok) onSaved(data, !room)
+    }
+
+    return (
+        <Modal title={room ? 'Edit room' : 'Create a room'} onClose={onClose}>
+            <form onSubmit={submit}>
+                <label className="field"><span>Room name</span>
+                    <input className="input" autoFocus value={name} onChange={e => setName(e.target.value)} required maxLength={60} />
+                </label>
+                <label className="check"><input type="checkbox" checked={isPrivate} onChange={e => setIsPrivate(e.target.checked)} /> Ask for a password to enter</label>
+                {isPrivate && (
+                    <label className="field"><span>Password</span>
+                        <input className="input" value={password} onChange={e => setPassword(e.target.value)} required={!keepsPassword} autoComplete="off"
+                            placeholder={keepsPassword ? 'Leave empty to keep the current one' : 'Don’t reuse one of your own passwords'} />
+                    </label>
+                )}
+                {error && <p className="error-text" role="alert">{error}</p>}
+                <div className="modal-actions">
+                    <button type="button" className="btn btn-quiet" onClick={onClose}>Cancel</button>
+                    <button className="btn btn-primary" disabled={busy}>{room ? 'Save room' : 'Create room'}</button>
+                </div>
+            </form>
+        </Modal>
+    )
+}
+
+function DeleteDialog({ room, onClose, onDeleted }) {
+    const { busy, error, run } = useSave()
+    const remove = async () => {
+        const { ok } = await run(() => supabase.from('rooms').delete().eq('id', room.id))
+        if (ok) onDeleted()
+    }
+    return (
+        <Modal title={`Delete “${room.name}”?`} onClose={onClose}>
+            <p className="hint">Its queue is deleted too, and the link stops working. This can’t be undone.</p>
+            {error && <p className="error-text" role="alert">{error}</p>}
+            <div className="modal-actions">
+                <button className="btn btn-quiet" onClick={onClose}>Keep room</button>
+                <button className="btn btn-danger" onClick={remove} disabled={busy}>Delete room</button>
+            </div>
+        </Modal>
+    )
+}
+
+function ProfileDialog({ user, onClose, onSaved }) {
+    const [username, setUsername] = useState(user.user_metadata?.username || '')
+    const { busy, error, run } = useSave()
+    const submit = async (e) => {
+        e.preventDefault()
+        const { ok } = await run(() => supabase.auth.updateUser({ data: { username: username.trim() } }))
+        if (ok) onSaved()
+    }
+    return (
+        <Modal title="Change username" onClose={onClose}>
+            <form onSubmit={submit}>
+                <label className="field"><span>Username</span>
+                    <input className="input" autoFocus value={username} onChange={e => setUsername(e.target.value)} required minLength={3} maxLength={32} />
+                </label>
+                {error && <p className="error-text" role="alert">{error}</p>}
+                <div className="modal-actions">
+                    <button type="button" className="btn btn-quiet" onClick={onClose}>Cancel</button>
+                    <button className="btn btn-primary" disabled={busy}>Save username</button>
+                </div>
+            </form>
+        </Modal>
     )
 }

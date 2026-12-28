@@ -1,5 +1,5 @@
 import React from 'react';
-import { Routes, Route } from 'react-router-dom';
+import { Navigate, Routes, Route } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import Auth from './pages/Auth';
@@ -20,6 +20,7 @@ function App() {
                         </ProtectedRoute>
                     } />
                     <Route path="/room/:id" element={<ProtectedRoute><Room /></ProtectedRoute>} />
+                    <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>
             </div>
         </AuthProvider>

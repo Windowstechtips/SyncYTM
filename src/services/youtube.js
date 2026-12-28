@@ -12,31 +12,47 @@ const decodeHtmlEntities = (str) => {
     return txt.value
 }
 
+const toVideo = (id, snippet) => ({
+    id,
+    title: decodeHtmlEntities(snippet?.title || 'Untitled'),
+    channel: decodeHtmlEntities(snippet?.channelTitle || ''),
+    thumbnail: snippet?.thumbnails?.medium?.url || snippet?.thumbnails?.default?.url || `https://i.ytimg.com/vi/${id}/mqdefault.jpg`
+})
+
+/** Video id from any YouTube / YouTube Music link, or null if the text isn't one. */
+export const extractVideoId = (text) => {
+    const match = (text || '').trim().match(
+        /^(?:https?:\/\/)?(?:www\.|m\.|music\.)?(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:[^#\s]*&)?v=|shorts\/|live\/|embed\/))([\w-]{11})/i
+    )
+    return match ? match[1] : null
+}
+
+/** Search by text, or look up a pasted link (which costs 1 quota unit instead of 100). */
 export const searchYoutube = async (query) => {
-    if (!query) return []
-    if (!API_KEY) {
-        console.error("Missing YouTube API Key")
-        return []
-    }
+    const text = (query || '').trim()
+    if (!text) return []
+    if (!API_KEY) throw new Error('Search isn’t set up: the YouTube API key is missing.')
 
+    const videoId = extractVideoId(text)
+    const url = videoId
+        ? `${BASE_URL}/videos?part=snippet&id=${videoId}&key=${API_KEY}`
+        : `${BASE_URL}/search?part=snippet&maxResults=15&q=${encodeURIComponent(text)}&type=video&videoEmbeddable=true&key=${API_KEY}`
+
+    let data
     try {
-        const response = await fetch(`${BASE_URL}/search?part=snippet&maxResults=10&q=${encodeURIComponent(query)}&type=video&key=${API_KEY}`)
-        const data = await response.json()
-
-        if (data.error) {
-            throw new Error(data.error.message)
-        }
-
-        return data.items.map(item => ({
-            id: item.id.videoId,
-            title: decodeHtmlEntities(item.snippet.title),
-            channel: decodeHtmlEntities(item.snippet.channelTitle),
-            thumbnail: item.snippet.thumbnails.medium.url
-        }))
-    } catch (error) {
-        console.error('YouTube Search Error:', error)
-        return []
+        data = await (await fetch(url)).json()
+    } catch {
+        throw new Error('Couldn’t reach YouTube. Check your connection and try again.')
     }
+    if (data.error) {
+        const reason = data.error.errors?.[0]?.reason || ''
+        throw new Error(/quota|limit/i.test(reason)
+            ? 'YouTube search has hit its daily limit. Pasting a video link still works.'
+            : `YouTube search failed: ${decodeHtmlEntities(data.error.message).replace(/<[^>]+>/g, '')}`)
+    }
+    return (data.items || [])
+        .map(item => toVideo(videoId || item.id?.videoId, item.snippet))
+        .filter(v => v.id)
 }
 
 /**
