@@ -5,7 +5,7 @@ affects both. The web implementation is `src/hooks/useRoomSync.js` (engine), `sr
 (transport) and `src/sync/` (the maths, unit tested, and the easiest part to port).
 
 **Compatibility rule:** only add optional fields and new message types. Never rename, remove or change the meaning of
-an existing one. Receivers ignore types and fields they don't know. Version 1 is what the desktop app speaks today,
+an existing one. Receivers ignore types and fields they don't know. Version 1 is what desktop apps up to 1.4.2 speak,
 and it keeps working.
 
 ## Transport
@@ -119,15 +119,3 @@ Keep an anchor `{ pos, at }` in **your own** clock. The room is at `pos + (now -
 
 Only the owner may write to `rooms`. It saves `progress` and `last_updated_at` on every change and every 20 s while playing.
 On loading a playing room, add the time since `last_updated_at` only if that is under 30 s. If it is older nobody was hosting, so continue from `progress`.
-
-## To do in the desktop app
-
-In order of benefit:
-
-1. **Use a clock offset.** `TimePing` and `SyncState` compare `current_epoch_ms()` across machines. A clock 1 s off means a constant 1 s error.
-2. **Match `client_sent_at`** to a request you sent before using it.
-3. **Answer `clock-ping`** and send the new `time-ping` fields. In serde these are `#[serde(default)] Option<_>`.
-4. **Check who sent a command.** `process_sync_data` currently accepts playback and queue changes from anyone.
-5. **Compare queue rows by `queue_item_id`**, not video id, or songs queued twice are lost.
-6. **Announce** `session`, `joined_at` and `protocol: 2` in presence. Send `at` with commands and `time` with `pause`
-   (`Pause` becomes a struct variant with an optional `time`).

@@ -325,7 +325,7 @@ export const useRoomSync = ({ room, user, enabled, playerRef, notify, onChat, on
         const now = Date.now()
         pendingRequests.current.add(now)
         send({ type: 'clock-ping', t0: now }, role.current.authorityId)
-        // The desktop app doesn't answer clock pings, but its sync replies carry the same data.
+        // Desktop apps up to 1.4.2 don't answer clock pings, but their sync replies carry the same data.
         if (!hostAnswersPings.current) setTimeout(() => { if (!hostAnswersPings.current) requestSync() }, 1500)
     }
 
@@ -450,7 +450,7 @@ export const useRoomSync = ({ room, user, enabled, playerRef, notify, onChat, on
             }
             case 'sync-state': {
                 if (!data.state) break
-                // The desktop app answers the whole room, so check that this reply is to us.
+                // Desktop apps up to 1.4.2 answer the whole room, so check that this reply is to us.
                 const mine = pendingRequests.current.delete(data.clientSentAt)
                 if (mine) clock.current.addSample(data.clientSentAt, data.hostSentAt, now)
                 if (predatesMyCommand(data.hostSentAt)) break
